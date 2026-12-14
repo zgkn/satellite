@@ -19,6 +19,15 @@ on:
         required: false
         default: "papua-timor"
         type: string
+      region:
+        description: "Region whose caption corner and grid spacing are used (the box is the bbox below)"
+        required: false
+        default: papua
+        type: choice
+        options:
+          - papua
+          - mekong
+          - sumatra_borneo
       bbox:
         description: "Box west,south,east,north in degrees"
         required: false
@@ -59,6 +68,11 @@ on:
         required: false
         default: ""
         type: string
+      borders:
+        description: "Draw dashed country land borders (orange where the coast is green, cyan where it is magenta)"
+        required: false
+        default: false
+        type: boolean
       minimal_caption:
         description: "Caption with only the satellite name and the timestamp (no recipe line, notes or legend)"
         required: false
@@ -106,6 +120,8 @@ jobs:
         env:
           IN_SCAN: ${{ inputs.scan_utc }}
           IN_NAME: ${{ inputs.name }}
+          IN_REGION: ${{ inputs.region }}
+          IN_BORDERS: ${{ inputs.borders }}
           IN_BBOX: ${{ inputs.bbox }}
           IN_SEGMENTS: ${{ inputs.segments }}
           IN_PRODUCTS: ${{ inputs.products }}
@@ -121,13 +137,14 @@ jobs:
           mkdir -p "adhoc-out/$IN_NAME"
           failed=0
           for prod in ${IN_PRODUCTS//,/ }; do
-            args=(--region papua --bbox "$IN_BBOX" --segments "$IN_SEGMENTS" --datetime-utc "$IN_SCAN" --product "$prod"
-                  --resolution "$IN_RES" --grid-step 2 --outdir "$RUNNER_TEMP/build-$prod" --workdir "$RUNNER_TEMP"
+            args=(--region "$IN_REGION" --bbox "$IN_BBOX" --segments "$IN_SEGMENTS" --datetime-utc "$IN_SCAN" --product "$prod"
+                  --resolution "$IN_RES" --outdir "$RUNNER_TEMP/build-$prod" --workdir "$RUNNER_TEMP"
                   --json-out "$RUNNER_TEMP/res-$prod.json")
             if [ "$IN_WINDS" = "true" ]; then args+=(--winds); else args+=(--no-winds); fi
             if [ "$IN_FIRE" = "true" ]; then args+=(--fire); else args+=(--no-fire); fi
             if [ "$IN_RAYLEIGH" = "true" ]; then args+=(--rayleigh); else args+=(--no-rayleigh); fi
             if [ "$IN_MINIMAL" = "true" ]; then args+=(--minimal-caption); fi
+            if [ "$IN_BORDERS" = "true" ]; then args+=(--borders); fi
             tag=""
             if [ -n "$IN_STRETCH" ] && [ "$prod" = "smoke" ]; then args+=(--smoke-stretch "$IN_STRETCH"); tag="_bright"; fi
             if python scripts/adhoc_products.py "${args[@]}"; then

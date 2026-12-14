@@ -6,6 +6,10 @@ the text box is swapped, in this process only, for one that writes just the sate
 coastlines and fire marks are drawn as usual (and so are streamlines if --winds is given); the recipe line, notes (fire
 count, low-sun warning, ...) and colour legend are left out.
 
+With --borders, dashed country land borders (Natural Earth 1:10m "Admin 0 - boundary lines land", data/) are drawn just
+after the coastlines, in a colour that stands out from the coast colour of the product (orange where the coast is green, cyan where it
+is magenta). Maritime borders are not in that dataset.
+
 With --smoke-stretch RED_MAX,GREEN_MAX,GAMMA (for example 25,40,1.3) the Smoke RGB red and green channels are scaled 0..RED_MAX %
 and 0..GREEN_MAX % (operational: 45 and 65) and get that gamma (operational: 1), which lifts the dark sea and thin haze; the blue
 (10.4 um, inverted) channel is as operational. Only this process is changed. All other arguments are the operational script's.
@@ -20,6 +24,67 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import himawari_truecolor as h  # noqa: E402
+
+
+BORDERS_ZIP = Path(__file__).resolve().parent.parent / "data" / "ne_10m_admin_0_boundary_lines_land.zip"
+BORDER_RGBA = {(40, 255, 70, 255): (255, 165, 0, 255),    # coast green (True Color, IR Enhanced) -> orange borders
+               (255, 60, 255, 255): (0, 225, 255, 255)}   # coast magenta (Smoke, Day Fire) -> cyan borders
+
+
+def draw_borders(img, bbox, resolution: float, width_px: float, rgba, dash: float = 10.0, gap: float = 6.0):
+    """Dashed country land borders in ``rgba`` on ``img`` (RGBA lat/lon-grid image), anti-aliased like the coastlines."""
+    import math
+
+    import shapefile  # pyshp
+    from PIL import Image, ImageDraw
+
+    w, s, e, n = bbox
+    ss = 2
+    mask = Image.new("L", (img.width * ss, img.height * ss), 0)
+    draw = ImageDraw.Draw(mask)
+    lw = max(1, round(width_px * ss))
+    on, off = dash * ss, gap * ss
+    n_lines = 0
+    with shapefile.Reader(str(BORDERS_ZIP)) as reader:
+        for shp in reader.iterShapes():
+            x0, y0, x1, y1 = shp.bbox
+            if x1 < w or x0 > e or y1 < s or y0 > n:
+                continue
+            parts = list(shp.parts) + [len(shp.points)]
+            for a, b in zip(parts[:-1], parts[1:]):
+                xy = [((lon - w) / resolution * ss - 0.5, (n - lat) / resolution * ss - 0.5) for lon, lat in shp.points[a:b]]
+                if len(xy) < 2:
+                    continue
+                n_lines += 1
+                drawing, left = True, on  # inside a dash; distance left in the current dash or gap
+                for (xa, ya), (xb, yb) in zip(xy[:-1], xy[1:]):
+                    seg = math.hypot(xb - xa, yb - ya)
+                    t = 0.0
+                    while seg - t > 1e-9:
+                        step = min(left, seg - t)
+                        if drawing:
+                            draw.line([(xa + (xb - xa) * t / seg, ya + (yb - ya) * t / seg),
+                                       (xa + (xb - xa) * (t + step) / seg, ya + (yb - ya) * (t + step) / seg)], fill=255, width=lw)
+                        t += step
+                        left -= step
+                        if left <= 1e-9:
+                            drawing = not drawing
+                            left = on if drawing else off
+    mask = mask.resize(img.size, Image.LANCZOS)
+    img.paste(Image.new("RGBA", img.size, tuple(rgba)), mask=mask)
+    h.log(f"Drew {n_lines} border lines (Natural Earth 1:10m land boundaries, dashed)")
+    return img
+
+
+def enable_borders() -> None:
+    """After every coastline drawing, draw the borders too (this process only)."""
+    original = h.draw_coastline
+
+    def with_borders(img, bbox, resolution, width_px, rgba):
+        original(img, bbox, resolution, width_px, rgba)
+        return draw_borders(img, bbox, resolution, width_px, BORDER_RGBA.get(tuple(rgba), (255, 255, 255, 255)))
+
+    h.draw_coastline = with_borders
 
 
 def overlay_minimal(rgb, scan, product, gammas, rayleigh, out, bbox=None, resolution=None, coast_width=0.0,
@@ -77,6 +142,9 @@ def main(argv: list[str]) -> int:
     if "--minimal-caption" in argv:
         argv.remove("--minimal-caption")
         h.overlay_and_save = overlay_minimal
+    if "--borders" in argv:
+        argv.remove("--borders")
+        enable_borders()
     if "--smoke-stretch" in argv:
         i = argv.index("--smoke-stretch")
         brighten_smoke(argv[i + 1] if i + 1 < len(argv) else "")

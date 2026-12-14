@@ -543,7 +543,7 @@ footer {{ margin-top:40px; color:var(--muted); font-size:.85rem; }}
 <footer>
   Data: Himawari-9 AHI, JMA / NOAA NODD (<code>s3://noaa-himawari9</code>); recipes: JMA MSC Himawari True Color RGB Quick Guide,
   NOAA/CIRA VIIRS Day Fire RGB Quick Guide; IR colour scale after the CIMSS/SSEC GOES Clean IR Window enhancement;
-  coastlines: Natural Earth; wind streamlines: ECMWF open data (CC-BY-4.0).
+  coastlines and country borders: Natural Earth; wind streamlines: ECMWF open data (CC-BY-4.0).
   Scan times are UTC; SGT = UTC+8. Page updated {built} UTC.
 </footer>
 </main>

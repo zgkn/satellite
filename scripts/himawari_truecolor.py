@@ -135,6 +135,8 @@ FD_HALF_HEIGHT_M = 5.5e6
 GEOS_CRS = dict(proj="geos", h=35785863, lon_0=140.7, sweep="y", a=6378137, b=6356752.3)
 
 COASTLINE_ZIP = Path(__file__).resolve().parent.parent / "data" / "ne_10m_coastline.zip"
+BORDERS_ZIP = Path(__file__).resolve().parent.parent / "data" / "ne_10m_admin_0_boundary_lines_land.zip"
+BORDER_RGBA = (0, 225, 255, 255)  # cyan dashed country borders on every product (clear of the green/magenta coast, orange/white winds)
 
 SGT = dt.timezone(dt.timedelta(hours=8))
 KEY_RE = re.compile(
@@ -639,6 +641,53 @@ def draw_coastline(img, bbox, resolution: float, width_px: float, rgba):
     return img
 
 
+def draw_borders(img, bbox, resolution: float, width_px: float, rgba=BORDER_RGBA, dash: float = 10.0, gap: float = 6.0):
+    """Draw dashed country land borders (Natural Earth 1:10m "Admin 0 - boundary lines land") onto ``img`` (an RGBA
+    lat/lon-grid image) in colour ``rgba``. Dash and gap are in output pixels. Maritime borders are not in the dataset."""
+    import math
+
+    import shapefile  # pyshp
+    from PIL import Image, ImageDraw
+
+    w, s, e, n = bbox
+    ss = 2  # draw at 2x and shrink, as for the coastlines
+    mask = Image.new("L", (img.width * ss, img.height * ss), 0)
+    draw = ImageDraw.Draw(mask)
+    lw = max(1, round(width_px * ss))
+    on, off = dash * ss, gap * ss
+    n_lines = 0
+    with shapefile.Reader(str(BORDERS_ZIP)) as reader:
+        for shp in reader.iterShapes():
+            x0, y0, x1, y1 = shp.bbox
+            if x1 < w or x0 > e or y1 < s or y0 > n:
+                continue
+            parts = list(shp.parts) + [len(shp.points)]
+            for a, b in zip(parts[:-1], parts[1:]):
+                xy = [((lon - w) / resolution * ss - 0.5, (n - lat) / resolution * ss - 0.5) for lon, lat in shp.points[a:b]]
+                if len(xy) < 2:
+                    continue
+                n_lines += 1
+                drawing, left = True, on  # inside a dash; distance left in the current dash or gap
+                for (xa, ya), (xb, yb) in zip(xy[:-1], xy[1:]):
+                    seg = math.hypot(xb - xa, yb - ya)
+                    t = 0.0
+                    while seg - t > 1e-9:
+                        step = min(left, seg - t)
+                        if drawing:
+                            draw.line([(xa + (xb - xa) * t / seg, ya + (yb - ya) * t / seg),
+                                       (xa + (xb - xa) * (t + step) / seg, ya + (yb - ya) * (t + step) / seg)],
+                                      fill=255, width=lw)
+                        t += step
+                        left -= step
+                        if left <= 1e-9:
+                            drawing = not drawing
+                            left = on if drawing else off
+    mask = mask.resize(img.size, Image.LANCZOS)
+    img.paste(Image.new("RGBA", img.size, tuple(rgba)), mask=mask)
+    log(f"Drew {n_lines} country border lines (Natural Earth 1:10m land boundaries, dashed)")
+    return img
+
+
 def cloud_cue_for(prod: dict, args):
     """(band, warm_K, cold_K) for the cold-cloud cue of ``prod``, or None if it has none or it is off."""
     cue = prod.get("cloud_cue")
@@ -698,8 +747,9 @@ def overlay_and_save(rgb, scan: dt.datetime, product: dict, gammas, rayleigh: bo
                      bbox=None, resolution=None, coast_width: float = 0.0,
                      wind=None, wind_spacing: float = 45.0, notes=(),
                      corner: str = "bottom-right", grid_step: float = 0.0,
-                     recipe_line: str | None = None, legend: dict | None = None, fire_mask=None) -> None:
-    """Draw graticule, streamlines, coastlines and the caption onto ``rgb`` and save it as ``out``.
+                     recipe_line: str | None = None, legend: dict | None = None, fire_mask=None,
+                     border_width: float = 0.0) -> None:
+    """Draw graticule, streamlines, coastlines, country borders and the caption onto ``rgb`` and save it as ``out``.
 
     ``recipe_line`` replaces the caption's third line (the recipe summary); ``legend`` is a colour bar drawn at the
     bottom of the caption box: dict(title, colours=f(0..1 across the bar) -> (n, 3) floats in 0..1, ticks=[(frac, text)]).
@@ -715,6 +765,8 @@ def overlay_and_save(rgb, scan: dt.datetime, product: dict, gammas, rayleigh: bo
         img = ecmwf_winds.draw_streamlines(img, wind, bbox, resolution, wind_spacing, product.get("wind_rgb"))
     if coast_width > 0:
         draw_coastline(img, bbox, resolution, coast_width, product["coast_rgba"])
+    if border_width > 0:
+        draw_borders(img, bbox, resolution, border_width)
     if fire_mask is not None and fire_mask.any():
         img = draw_fire(img, fire_mask, resolution)
     h = min(rgb.shape[0], 0.56 * rgb.shape[1])  # the default 25 x 14 box gives h = height; tall boxes keep the text size
@@ -734,6 +786,8 @@ def overlay_and_save(rgb, scan: dt.datetime, product: dict, gammas, rayleigh: bo
     for note in notes:  # a note is text, or (text, rgba) to override the grey
         text, fill = note if isinstance(note, tuple) else (note, (205, 205, 205, 255))
         lines.append((text, small, fill))
+    if border_width > 0:
+        lines.append(("Dashed cyan line: country land borders", small, BORDER_RGBA))
     if wind is not None:  # the line doubles as the legend: same colour as the streamlines
         lines.append((f"Streamlines: {wind.describe()}", small, (*(product.get("wind_rgb") or ecmwf_winds.LINE_RGB), 255)))
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -793,6 +847,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--coastlines", action=argparse.BooleanOptionalAction, default=True,
                    help="draw Natural Earth 1:10m coastlines (default on; green, magenta on day_fire)")
     p.add_argument("--coast-width", type=float, default=1.5, help="coastline width in output pixels")
+    p.add_argument("--borders", action=argparse.BooleanOptionalAction, default=True,
+                   help="draw dashed country land borders (Natural Earth 1:10m, cyan; default on; same width as the coastlines)")
     p.add_argument("--graticule", action=argparse.BooleanOptionalAction, default=True,
                    help="draw faint, labelled lat/lon lines (default on)")
     p.add_argument("--grid-step", type=float, default=None,
@@ -953,6 +1009,7 @@ def run(args) -> dict:
                 annotate("warning", f"Wind streamlines skipped ({type(exc).__name__}: {exc}); "
                          "the images are published without them.")
         coast_width = args.coast_width if args.coastlines else 0.0
+        border_width = args.coast_width if args.borders else 0.0
         grid_step = grid_step_deg if args.graticule else 0.0
         for name in products:
             prod = PRODUCTS[name]
@@ -1005,7 +1062,7 @@ def run(args) -> dict:
             try:
                 overlay_and_save(rgb, scan, prod, gammas, use_rayleigh, out, bbox, args.resolution,
                                  coast_width, wind, args.wind_spacing, notes, caption_corner, grid_step,
-                                 recipe_line, legend, fire_mask)
+                                 recipe_line, legend, fire_mask, border_width)
             except Exception as exc:  # noqa: BLE001
                 if wind is None:
                     raise
@@ -1014,7 +1071,8 @@ def run(args) -> dict:
                          "publishing without them.")
                 wind = None  # later products skip them too
                 overlay_and_save(rgb, scan, prod, gammas, use_rayleigh, out, bbox, args.resolution, coast_width,
-                                 None, args.wind_spacing, notes, caption_corner, grid_step, recipe_line, legend, fire_mask)
+                                 None, args.wind_spacing, notes, caption_corner, grid_step, recipe_line, legend, fire_mask,
+                                 border_width)
             result["outputs"].append({
                 "product": name, "label": prod["label"], "png": str(out), "subdir": folder,
                 "size_px": [int(rgb.shape[1]), int(rgb.shape[0])], "gamma": gamma_text(gammas),

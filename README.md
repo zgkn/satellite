@@ -108,6 +108,7 @@ full-size PNGs (about 6 MB each) load only when the slider scrolls into view.
 | `resolution` | `0.01` | Output pixel size in degrees (0.01° ≈ 1 km, giving about 2500 × 1400 px for the default bbox). |
 | `winds` | **on** | Overlay thin streamlines (orange; white on IR Enhanced, where orange is lost against the red/yellow cloud colours) of ECMWF IFS 925 hPa wind (see below). If the ECMWF data cannot be fetched the run still publishes the images, without winds, and prints a warning. Locally: `--no-winds`, `--wind-level` (hPa), `--wind-spacing` (px). |
 | `coastlines` | **on** | Draw coastlines from Natural Earth 1:10m (public domain, stored in `data/ne_10m_coastline.zip`) at 1.5 px width: green on True Color, magenta on Day Fire (green would be confused with the vegetation colour). Untick for clean images. Locally: `--no-coastlines`, `--coast-width`. |
+| `borders` | **on** | Dashed cyan country land borders from Natural Earth 1:10m "Admin 0 - boundary lines land" (public domain, stored in `data/ne_10m_admin_0_boundary_lines_land.zip`), drawn just after the coastlines at the same width, on every product (cyan stays clear of the green and magenta coastlines and of the orange and white streamlines). The caption gets a line "Dashed cyan line: country land borders". The dataset has land borders only, so there are no maritime borders (nothing in the Gulf of Thailand, the Strait of Malacca or around Singapore). Untick for clean images. Locally: `--no-borders`. |
 | `graticule` | **on** | Faint, labelled lat/lon lines every 5° (labels on the top and left edges, clear of the caption), drawn under the winds and coastlines. Untick for a clean image. Locally: `--no-graticule`, `--grid-step` (degrees). The strength is the constant `GRATICULE_LINE_ALPHA` in the script. |
 | `fire` | **on** | **True Color and Smoke RGB.** Mark fire pixels in red (see Fire pixels on True Color). Locally: `--no-fire`. |
 | `cloud_cue` | **on** | **Day Fire only.** Show cold cloud (10.4 µm below ~290 K) in grey so it stands apart from smoke (see Day Fire). Locally: `--no-cloud-cue`, `--cloud-bt`. |
@@ -271,7 +272,7 @@ u, v and surface-pressure messages are fetched with byte-range requests, ~2 MB p
 - **Mountains:** where 925 hPa (~750 m) is below the ground (parts of the Barisan range, Borneo highlands) the model
   values are extrapolated, so streamlines are left out there instead of showing made-up winds.
 - **Look:** orange lines with a faint dark edge, about 1-2 px wide (stronger wind = slightly thicker), about 45 px
-  apart, with arrowheads showing direction. Layer order: image, streamlines, coastlines, caption.
+  apart, with arrowheads showing direction. Layer order: image, graticule, streamlines, coastlines, country borders, fire marks, caption.
 - ECMWF data are CC-BY-4.0. It is a model field, not an observation, so streamlines can disagree with what the
   clouds show.
 

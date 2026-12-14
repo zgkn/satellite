@@ -69,9 +69,9 @@ on:
         default: ""
         type: string
       borders:
-        description: "Draw dashed country land borders (orange where the coast is green, cyan where it is magenta)"
+        description: "Draw dashed cyan country land borders (as the operational images now have)"
         required: false
-        default: false
+        default: true
         type: boolean
       minimal_caption:
         description: "Caption with only the satellite name and the timestamp (no recipe line, notes or legend)"
@@ -144,7 +144,7 @@ jobs:
             if [ "$IN_FIRE" = "true" ]; then args+=(--fire); else args+=(--no-fire); fi
             if [ "$IN_RAYLEIGH" = "true" ]; then args+=(--rayleigh); else args+=(--no-rayleigh); fi
             if [ "$IN_MINIMAL" = "true" ]; then args+=(--minimal-caption); fi
-            if [ "$IN_BORDERS" = "true" ]; then args+=(--borders); fi
+            if [ "$IN_BORDERS" = "true" ]; then args+=(--borders); else args+=(--no-borders); fi
             tag=""
             if [ -n "$IN_STRETCH" ] && [ "$prod" = "smoke" ]; then args+=(--smoke-stretch "$IN_STRETCH"); tag="_bright"; fi
             if python scripts/adhoc_products.py "${args[@]}"; then

@@ -5,6 +5,14 @@ name: Himawari IR loop + wind barbs (ad-hoc)
 on:
   workflow_dispatch:
     inputs:
+      product:
+        description: "ir = colour-enhanced B13; true_color = daytime only"
+        required: false
+        default: ir
+        type: choice
+        options:
+          - ir
+          - true_color
       start_utc:
         description: "First scan, UTC, YYYYMMDDHHMM"
         required: false
@@ -66,6 +74,7 @@ jobs:
 
       - name: Build the loop
         env:
+          IN_PRODUCT: ${{ inputs.product }}
           IN_START: ${{ inputs.start_utc }}
           IN_END: ${{ inputs.end_utc }}
           IN_RUN: ${{ inputs.wind_run }}
@@ -73,7 +82,7 @@ jobs:
           IN_MARK: ${{ inputs.mark }}
           IN_LABEL: ${{ inputs.mark_label }}
         run: |
-          python scripts/adhoc_ir_loop.py --start "$IN_START" --end "$IN_END" --wind-run "$IN_RUN" --bbox="$IN_BBOX" --mark="$IN_MARK" --mark-label="$IN_LABEL" --outdir output-irloop
+          python scripts/adhoc_ir_loop.py --product "$IN_PRODUCT" --start "$IN_START" --end "$IN_END" --wind-run "$IN_RUN" --bbox="$IN_BBOX" --mark="$IN_MARK" --mark-label="$IN_LABEL" --outdir output-irloop
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

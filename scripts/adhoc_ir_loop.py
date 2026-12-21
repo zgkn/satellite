@@ -30,7 +30,7 @@ def analysis_winds(s3, run: dt.datetime, level: int, bbox) -> ew.WindField:
                         below_ground=fields["sp"] < level * 100.0, level=level, init=run, step_lo=0, step_hi=0, note="")
 
 
-def barb_layer(wind, bbox, width: int, height: int, spacing_px: float):
+def barb_layer(wind, bbox, width: int, height: int, spacing_px: float, color="white"):
     """Transparent RGBA layer of white wind barbs (knots) with a dark edge; flags flipped south of the equator."""
     import matplotlib
 
@@ -53,7 +53,7 @@ def barb_layer(wind, bbox, width: int, height: int, spacing_px: float):
         ax.set_axis_off()
         ax.set_xlim(w, e)
         ax.set_ylim(s, n)
-        ax.barbs(lon[keep], lat[keep], u[keep], v[keep], length=6.2, linewidth=1.1, color="white",
+        ax.barbs(lon[keep], lat[keep], u[keep], v[keep], length=6.2, linewidth=1.1, color=color,
                  flip_barb=lat[keep] < 0, path_effects=[pe.withStroke(linewidth=2.8, foreground="black")])
         fig.canvas.draw()
         layer = np.asarray(fig.canvas.buffer_rgba()).copy()
@@ -80,15 +80,18 @@ def compose(rgb, scan, bbox, res, barbs, args):
         d.text((x + 12, y - 8), args.mark_label, font=h._font(15), fill=(255, 255, 255, 255),
                stroke_width=2, stroke_fill=(0, 0, 0, 255))
 
-    strip = 112
+    true_colour = args.product == "true_color"
+    strip = 54 if true_colour else 112
     out = Image.new("RGB", (img.width, img.height + strip), (0, 0, 0))
     out.paste(img.convert("RGB"), (0, 0))
     d = ImageDraw.Draw(out)
     wib, sgt = scan + dt.timedelta(hours=7), scan.astimezone(h.SGT)
     d.text((8, img.height + 5), f"{scan:%d %b %Y  %H:%M} UTC  /  {wib:%H:%M} WIB  /  {sgt:%H:%M} SGT",
            font=h._font(18), fill=(255, 255, 255))
-    d.text((8, img.height + 30), f"Himawari-9 B13 10.4 um  |  925 hPa barbs (kt): ECMWF IFS analysis "
+    d.text((8, img.height + 30), f"Himawari-9 {'True Colour' if true_colour else 'B13 10.4 um'}  |  925 hPa barbs (kt): ECMWF IFS analysis "
            f"{args.run:%d %b %HZ}, fixed", font=h._font(13), fill=(200, 200, 200))
+    if true_colour:
+        return out
     x0, x1, y0 = 8, img.width - 8, img.height + 54
     warm, cold = h.ir_scale.WARM_C, h.ir_scale.COLD_C
     temps = np.linspace(warm, cold, x1 - x0)
@@ -104,6 +107,7 @@ def compose(rgb, scan, bbox, res, barbs, args):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--product", choices=("ir", "true_color"), default="ir")
     ap.add_argument("--start", default="202612190400", help="first scan YYYYMMDDHHMM UTC")
     ap.add_argument("--end", default="202612190900", help="last scan, included")
     ap.add_argument("--wind-run", default="2026121906", help="ECMWF IFS analysis YYYYMMDDHH (00/06/12/18)")
@@ -137,19 +141,28 @@ def main(argv=None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     frames = Path(tempfile.mkdtemp(prefix="irframes_"))
     barbs, done = None, 0
+    prod = h.PRODUCTS["true_color"]
+    true_colour = args.product == "true_color"
+    bands = list(prod["bands"]) if true_colour else ["B13"]
     try:
         for scan in scans:
             work = Path(tempfile.mkdtemp(prefix="irscan_"))
             try:
                 try:
-                    _, keys = h.select_scan(s3, segments, scan, 3, ["B13"])
+                    _, keys = h.select_scan(s3, segments, scan, 3, bands)
                 except h.UserError as exc:
                     h.annotate("warning", f"{scan:%H:%M} UTC skipped: {str(exc).splitlines()[0]}")
                     continue
-                bt = h.make_bt(h.download(s3, keys, work), bbox, res, "B13")
-                rgb, _ = h.make_ir_enhanced(None, bt, np.full(bt.shape, 180.0))  # night look at all hours
+                files = h.download(s3, keys, work)
+                if true_colour:  # JMA recipe with Rayleigh correction, as the operational True Color
+                    gammas = tuple(c[4] for c in prod["channels"])
+                    rgb = h.make_rgb(files, bbox, res, prod, gammas, True)
+                else:
+                    bt = h.make_bt(files, bbox, res, "B13")
+                    rgb, _ = h.make_ir_enhanced(None, bt, np.full(bt.shape, 180.0))  # night look at all hours
                 if barbs is None:
-                    barbs = barb_layer(wind, bbox, rgb.shape[1], rgb.shape[0], args.barb_spacing)
+                    barbs = barb_layer(wind, bbox, rgb.shape[1], rgb.shape[0], args.barb_spacing,
+                                       "#ffaa1e" if true_colour else "white")
                 compose(rgb, scan, bbox, res, barbs, args).save(frames / f"frame_{done:03d}.png", compress_level=1)
                 done += 1
             finally:
@@ -157,7 +170,7 @@ def main(argv=None) -> int:
         if done < 2:
             h.annotate("error", f"only {done} usable frame(s)")
             return 2
-        stem = f"ir_loop_{scans[0]:%Y%m%d_%H%M}-{end:%H%M}_w{args.run:%d%HZ}"
+        stem = f"{'truecolour' if true_colour else 'ir'}_loop_{scans[0]:%Y%m%d_%H%M}-{end:%H%M}_w{args.run:%d%HZ}"
         a.make_mp4(frames, args.fps, out / f"{stem}.mp4")
         a.make_gif(frames, args.fps, out / f"{stem}.gif", int(19e6))
         h.log(f"Wrote {stem}.mp4 / .gif ({done} frames)")

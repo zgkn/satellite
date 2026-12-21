@@ -1,0 +1,106 @@
+name: Himawari IR loop + wind barbs (ad-hoc)
+
+# Separate from the operational "Himawari RGB" workflow: nothing here touches himawari-output, its images,
+# housekeeping or site. Results go to the artifact and to the orphan branch himawari-adhoc (folder ir-loops/). Manual only.
+on:
+  workflow_dispatch:
+    inputs:
+      start_utc:
+        description: "First scan, UTC, YYYYMMDDHHMM"
+        required: false
+        default: "202612190400"
+        type: string
+      end_utc:
+        description: "Last scan, UTC, YYYYMMDDHHMM"
+        required: false
+        default: "202612190900"
+        type: string
+      wind_run:
+        description: "ECMWF analysis YYYYMMDDHH (open data keeps only a few days)"
+        required: false
+        default: "2026121906"
+        type: string
+      bbox:
+        description: "west,south,east,north"
+        required: false
+        default: "104.5,-7.8,108,-4.5"
+        type: string
+      mark:
+        description: "lon,lat to circle (blank = none)"
+        required: false
+        default: "106.27,-6.03"
+        type: string
+      mark_label:
+        description: "Label for the circle"
+        required: false
+        default: "Pontang (approx.)"
+        type: string
+
+concurrency:
+  group: himawari-adhoc
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  irloop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ADHOC_BRANCH: himawari-adhoc
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Make sure bzip2 and ffmpeg are available
+        run: command -v bzip2 >/dev/null && command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bzip2 ffmpeg; }
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build the loop
+        env:
+          IN_START: ${{ inputs.start_utc }}
+          IN_END: ${{ inputs.end_utc }}
+          IN_RUN: ${{ inputs.wind_run }}
+          IN_BBOX: ${{ inputs.bbox }}
+          IN_MARK: ${{ inputs.mark }}
+          IN_LABEL: ${{ inputs.mark_label }}
+        run: |
+          python scripts/adhoc_ir_loop.py --start "$IN_START" --end "$IN_END" --wind-run "$IN_RUN" --bbox="$IN_BBOX" --mark="$IN_MARK" --mark-label="$IN_LABEL" --outdir output-irloop
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: himawari-ir-loop-${{ github.run_id }}
+          path: output-irloop/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish to the ad-hoc branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pub="$RUNNER_TEMP/pub-irloop"
+          rm -rf "$pub"; mkdir -p "$pub"
+          # Keep what is already on the branch (earlier ad-hoc plots and ir-loops); only this branch is touched.
+          if git ls-remote --exit-code --heads origin "$ADHOC_BRANCH" >/dev/null 2>&1; then
+            git fetch --depth=1 origin "$ADHOC_BRANCH"
+            git archive FETCH_HEAD | tar -x -C "$pub"
+          fi
+          mkdir -p "$pub/ir-loops"
+          cp output-irloop/* "$pub/ir-loops/"
+          cd "$pub"
+          git init -q -b "$ADHOC_BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "IR loop ${{ inputs.start_utc }}-${{ inputs.end_utc }}"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$ADHOC_BRANCH"
